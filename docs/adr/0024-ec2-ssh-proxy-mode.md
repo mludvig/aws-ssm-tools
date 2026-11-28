@@ -16,6 +16,7 @@ Only `ec2-ssh` itself knew instance names and EC2 Instance Connect keys. Tools t
 - Any ssh-based tool reaches instances by ID or name after one setup step, without the AWS CLI.
 - The key is chosen from `ssh -G` for `%r@%n`: a `-i` given to ssh itself and an `ssh -F` config are invisible to a ProxyCommand, so those keys go in `~/.ssh/config` or the agent. ssh doesn't re-match `Host` patterns after `HostName`, so an alias needs its own `ProxyCommand` line. There's no picker, and `--gen-key` and `--use-endpoint` don't apply.
 - Warnings, e.g. an old plugin, still go to stderr on every connection.
+- Botocore 1.37.27 is the first release to use `amazonaws.eu` for `eusc-de-east-1`. Botocore 1.37.26 selected `amazonaws.com`. Boto3 1.37.0 is the first release compatible with botocore 1.37.27.
 - **Alternatives rejected:**
   - Making plain `ec2-ssh` call itself as the ProxyCommand: it needs our own path inside the Windows exe too, and the current mode works.
   - `--proxy %h %p %r` as three words: ec2-ssh would take the last two for ssh's remote command.

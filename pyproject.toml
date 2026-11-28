@@ -37,8 +37,8 @@ dependencies = [
     "tabulate",
     "simple-term-menu; sys_platform != 'win32'",
     "wcwidth",
-    "botocore",
-    "boto3>=1.22.0",
+    "botocore>=1.37.27",  # see docs/adr/0024-ec2-ssh-proxy-mode.md
+    "boto3>=1.37.0",
 ]
 
 [project.urls]
