@@ -155,7 +155,7 @@ Press `Enter` then `~.` (needs `session-manager-plugin` 1.2.835.0 or newer), or 
 ## ec2-ssh
 
 `ec2-ssh` runs `ssh` with an SSM *ProxyCommand* and first pushes your public key to the instance
-with *EC2 Instance Connect* (valid for 60 s). It needs the AWS CLI.
+with *EC2 Instance Connect* (valid for 60 s), or to a hybrid `mi-` instance [with SSM Run Command](#to-push-keys-to-a-hybrid-instance). It needs the AWS CLI.
 
 ### To ssh to an instance by name
 
@@ -297,7 +297,7 @@ Host i-* mi-* *.ssm
     IdentityFile ~/.ssh/work_ed25519
 ```
 
-The proxy pushes the first RSA or Ed25519 key that ssh will offer for the host as typed, from the ssh_config and agent.
+The proxy pushes the first RSA or Ed25519 key that ssh will offer for the host as typed, from the ssh_config and agent (to `mi-` instances the first key of any type).
 A `-i` or an `ssh -F` config doesn't reach the proxy, so put the key in `~/.ssh/config` or the agent.
 
 ### To give an instance a short alias with its own key

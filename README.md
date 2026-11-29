@@ -59,7 +59,8 @@ and for ECS Docker Exec: `ecs-session`
 
   It pushes your SSH key to the instance first (aka *EC2 Instance Connect*,
   although that's an odd name for this function), use `--no-send-key` to
-  skip that. The key is the first RSA or Ed25519 key that `ssh` will offer,
+  skip that. The key is the first RSA or Ed25519 key that `ssh` will offer
+  (any type for hybrid instances, see below),
   from your agent or from `-i` and `IdentityFile`, as `ssh` orders them.
   `--gen-key` sends a new key made for this connection instead, and deletes
   it when `ssh` exits. The login user is `-u USER`, `--user USER`, `-l USER` or
