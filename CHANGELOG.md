@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- `ec2-session -c` on Windows instances keeps the double quotes in the command. Before, the SSM agent stripped them, so e.g. `Write-Output "a b"` printed `a` and `b` on separate lines.
+
 ## 3.1.0 (2026-11-27)
 
 ### Breaking changes

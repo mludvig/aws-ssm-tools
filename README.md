@@ -159,8 +159,8 @@ and for ECS Docker Exec: `ecs-session`
     ```
 
     Run a single command with `-c 'COMMAND'`. It reaches the instance's
-    shell exactly as typed, commas, quotes and brackets included. On Windows
-    instances the SSM agent strips double quotes, so use single quotes there.
+    shell exactly as typed, commas, quotes and brackets included, on Windows
+    instances too.
     A command that reads input before printing anything hangs, because
     `session-manager-plugin` only starts sending your keystrokes after the
     first output. Print something first, e.g. `-c "printf '\r'; read x; ..."`.

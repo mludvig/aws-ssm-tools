@@ -138,7 +138,7 @@ ec2-session win1
 ec2-session win1 -c 'Get-Service WinRM'
 ```
 
-The SSM agent strips double quotes on Windows: use single quotes in `-c`.
+Double quotes reach PowerShell as typed: ec2-session escapes them for the SSM agent, which would strip them.
 
 ### To start a session with another SSM document
 

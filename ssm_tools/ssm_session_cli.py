@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import shlex
 import signal
 import sys
@@ -144,6 +145,14 @@ the command with the appropriate: sudo -i -u USER COMMAND
     return args
 
 
+def escape_windows_quotes(command: str) -> str:
+    """
+    The SSM agent on Windows splits the command as a Windows command line, which drops a bare '"'.
+    Escape each as '\\"', doubling the backslashes before it. See docs/adr/0027-windows-command-quotes.md
+    """
+    return re.sub(r'(\\*)"', lambda match: match[1] * 2 + '\\"', command)
+
+
 def start_session(ssm_client: Any, instance_id: str, args: argparse.Namespace) -> int:
     parameters: dict[str, Any] = {"Target": instance_id}
     if args.reason:
@@ -196,10 +205,12 @@ def main() -> int:
         if not instance_id:
             instance_not_found(args.INSTANCE)
 
-        # PowerShell has no sudo
-        if args.user and instance_resolver.platform_type(instance_id) == "Windows":
-            logger.error("--user is not supported on Windows instances")
-            sys.exit(1)
+        if (args.user or args.command) and instance_resolver.platform_type(instance_id) == "Windows":
+            # PowerShell has no sudo
+            if args.user:
+                logger.error("--user is not supported on Windows instances")
+                sys.exit(1)
+            args.command = escape_windows_quotes(args.command)
 
         return start_session(instance_resolver.ssm_client, instance_id, args)
 

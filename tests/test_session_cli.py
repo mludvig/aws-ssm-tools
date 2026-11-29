@@ -128,3 +128,18 @@ def test_user_on_windows(run: Any, monkeypatch: pytest.MonkeyPatch, caplog: pyte
     assert exc.value.code == 1
     assert "--user is not supported on Windows instances" in caplog.text
     assert run("-c", "Get-Process", "web") is not None
+
+
+@pytest.mark.parametrize(
+    ("command", "sent"),
+    [
+        ('Write-Output "dq x"', 'Write-Output \\"dq x\\"'),
+        ("Write-Output 'say \"hi\"'", "Write-Output 'say \\\"hi\\\"'"),
+        ('dir "C:\\temp\\"', 'dir \\"C:\\temp\\\\\\"'),  # Backslashes before a quote are doubled
+        ('a\\\\"b', 'a\\\\\\\\\\"b'),
+        ("C:\\a\\b 'x'", "C:\\a\\b 'x'"),  # Others are as typed
+    ],
+)
+def test_command_on_windows(run: Any, monkeypatch: pytest.MonkeyPatch, command: str, sent: str) -> None:
+    monkeypatch.setattr(FakeResolver, "platform", "Windows")
+    assert remote_command(run("-c", command, "web")) == sent
