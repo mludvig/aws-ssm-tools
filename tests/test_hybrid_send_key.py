@@ -34,6 +34,9 @@ case $1 in
     reload) echo "$2" >> "$ROOT/reloaded" ;;
 esac
 """
+CHCON = """#!/bin/sh
+echo "$@" >> "$ROOT/chcon"
+"""
 
 
 class FakeSSM:
@@ -43,7 +46,7 @@ class FakeSSM:
         self.root = root
         bin_dir = root / "bin"
         bin_dir.mkdir()
-        for name, script in (("sshd", SSHD), ("systemctl", SYSTEMCTL)):
+        for name, script in (("sshd", SSHD), ("systemctl", SYSTEMCTL), ("chcon", CHCON)):
             (bin_dir / name).write_text(script)
             (bin_dir / name).chmod(0o755)
         self.env = {
@@ -59,7 +62,7 @@ class FakeSSM:
     def send_command(self, **parameters: Any) -> dict[str, Any]:
         assert parameters["DocumentName"] == "AWS-RunShellScript"
         [script] = parameters["Parameters"]["commands"]
-        script = re.sub("/etc/ssh/|/usr/local/libexec|/run/", lambda match: f"{self.root}{match[0]}", script)
+        script = re.sub("/etc/ssh/|/usr/local/libexec|/run/|/sys/", lambda match: f"{self.root}{match[0]}", script)
         self.result = subprocess.run(["sh", "-c", script], env=self.env, capture_output=True, text=True, timeout=10)
         return {"Command": {"CommandId": "c-1"}}
 
@@ -119,8 +122,19 @@ def test_setup_then_send(ssm: FakeSSM, caplog: pytest.LogCaptureFixture) -> None
     assert ssm.keys() == f"{KEY}\n"
     assert ssm.keys("someone-else") == ""
     assert (ssm.root / "run/ec2-ssh").stat().st_mode & 0o777 == 0o711
+    assert not (ssm.root / "chcon").exists()  # No SELinux
     setup(ssm)  # Again, e.g. for a newer ec2-ssh
     assert ssm.keys() == f"{KEY}\n"
+
+
+def test_selinux(ssm: FakeSSM) -> None:
+    setup(ssm)
+    (ssm.root / "sys/fs/selinux").mkdir(parents=True)
+    (ssm.root / "sys/fs/selinux/enforce").write_text("1")
+    send_key(ssm)
+    assert ssm.keys() == f"{KEY}\n"
+    run = ssm.root / "run/ec2-ssh"
+    assert (ssm.root / "chcon").read_text() == f"-t ssh_home_t {run} {run}/{USER}\n"
 
 
 def test_expired_keys(ssm: FakeSSM, monkeypatch: pytest.MonkeyPatch) -> None:

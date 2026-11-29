@@ -80,6 +80,10 @@ id -u -- "$user" > /dev/null
 dir=/run/ec2-ssh/$user
 mkdir -p -m 711 /run/ec2-ssh
 mkdir -p "$dir"
+# SELinux lets sshd read only some types, e.g. authorized_keys' ssh_home_t, which the files inherit from $dir
+if [ -e /sys/fs/selinux/enforce ]; then
+    chcon -t ssh_home_t /run/ec2-ssh "$dir"
+fi
 now=$(date +%s)
 for old in "$dir"/*; do
     expiry=${{old##*/}}
