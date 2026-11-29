@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from ssm_tools import ec2_instance_connect, ssm_ssh_cli
+from ssm_tools import ec2_instance_connect, hybrid_send_key, ssm_ssh_cli
 from ssm_tools.ssm_ssh_cli import SshArgs, parse_args, proxy_command
 
 RSYNC_COMMAND = ["rsync", "--server", "--sender", "-logDtpre.iLsfxCIvu", ".", "/etc/hostname"]
@@ -111,6 +111,19 @@ class FakeResolver:
         return "headers", [{"InstanceId": "i-0fedcba9876543210"}]
 
 
+@pytest.fixture(autouse=True)
+def hybrid(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """The calls to hybrid_send_key: ("send", instance, login, the ssh -G config) and ("setup", instance)"""
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        hybrid_send_key,
+        "send_key",
+        lambda _resolver, instance, login, config: calls.append(("send", instance, login, config())),
+    )
+    monkeypatch.setattr(hybrid_send_key, "setup", lambda _resolver, instance: calls.append(("setup", instance)))
+    return calls
+
+
 @pytest.fixture
 def run(monkeypatch: pytest.MonkeyPatch) -> Any:
     """
@@ -146,10 +159,10 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Any:
                 lambda _options, dest: {"user": [f"sshuser-for-{dest}"], "serveraliveinterval": ["60"]},
             )
         if not real_keys:
-            monkeypatch.setattr(ssm_ssh_cli, "select_key", lambda _config: "KEY")
+            monkeypatch.setattr(ssm_ssh_cli, "select_key", lambda _config, _hint: "KEY")
         monkeypatch.setattr("sys.argv", ["ec2-ssh", *argv])
         ssm_ssh_cli.main()
-        return execs[0], sent
+        return (execs[0] if execs else []), sent
 
     return _run
 
@@ -182,7 +195,7 @@ HYBRID = "mi-0123456789abcdef0"
             ["--", f"sshuser-for-{WEB}@{WEB}", "uptime"],
             [(WEB, f"sshuser-for-{WEB}", "KEY")],
         ),
-        # Hybrid managed instance: EC2 Instance Connect can't send it a key
+        # Hybrid managed instance: EC2 Instance Connect can't send it a key, see test_hybrid_send_key
         (["u@" + HYBRID], ["--", f"u@{HYBRID}"], []),
         # Not an instance: e.g. an ssh_config alias, passed to ssh untouched and no key sent
         (["-l", "u", "myalias", "uptime"], ["-l", "u", "--", "myalias", "uptime"], []),
@@ -581,3 +594,62 @@ def test_proxy_key_hint(run_proxy: Any, monkeypatch: pytest.MonkeyPatch, caplog:
         run_proxy("--proxy", "u@web.ssm:22", select_key=ec2_instance_connect.select_key)
     assert exc.value.code == 1
     assert "Give one with IdentityFile in the ssh_config, or add --no-send-key to the ProxyCommand." in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("argv", "hybrid_sent", "eic_sent"),
+    [
+        (
+            ["u@" + HYBRID],
+            [("send", HYBRID, "u", {"user": [f"sshuser-for-u@{HYBRID}"], "serveraliveinterval": ["60"]})],
+            [],
+        ),
+        (["--no-send-key", "u@" + HYBRID], [], []),
+        (["u@web"], [], [(WEB, "u", "KEY")]),
+    ],
+)
+def test_hybrid_send_key(
+    run: Any,
+    hybrid: list[tuple[Any, ...]],
+    argv: list[str],
+    hybrid_sent: list[tuple[Any, ...]],
+    eic_sent: list[tuple[str, ...]],
+) -> None:
+    assert run(*argv)[1] == eic_sent
+    assert hybrid == hybrid_sent
+
+
+def test_proxy_hybrid_send_key(run_proxy: Any, hybrid: list[tuple[Any, ...]]) -> None:
+    _, eic_sent, parameters, _ = run_proxy("--proxy", f"u@{HYBRID}:22")
+    assert (eic_sent, hybrid) == ([], [("send", HYBRID, "u", {"for": [f"u@{HYBRID}"]})])
+    assert parameters["Target"] == HYBRID
+
+
+def test_send_key_setup(run: Any, hybrid: list[tuple[Any, ...]]) -> None:
+    assert run("--send-key-setup", HYBRID) == ([], [])  # No ssh
+    assert hybrid == [("setup", HYBRID)]
+
+
+def test_send_key_setup_not_found(run: Any, caplog: pytest.LogCaptureFixture) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run("--send-key-setup", "myalias")
+    assert exc.value.code == 1
+    assert "myalias" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [HYBRID, "uptime"],
+        ["-p", "2222", HYBRID],
+        ["u@" + HYBRID],
+        ["--gen-key", HYBRID],
+        ["--no-send-key", HYBRID],
+        ["--print-ssh-config"],
+    ],
+)
+def test_send_key_setup_alone(capsys: pytest.CaptureFixture, argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        parse_args(["--send-key-setup", *argv])
+    assert exc.value.code == 2
+    assert "--send-key-setup only goes with --profile, --region and the instance" in capsys.readouterr().err

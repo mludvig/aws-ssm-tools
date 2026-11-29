@@ -55,9 +55,12 @@ def agent_keys(identity_agent: str) -> list[str]:
     return _output(["ssh-add", "-L"], env).splitlines()
 
 
-def select_key(config: dict[str, list[str]], hint: str = "Give one with -i, or use --gen-key or --no-send-key.") -> str:
+KEY_HINT = "Give one with -i, or use --gen-key or --no-send-key."
+
+
+def offered_keys(config: dict[str, list[str]]) -> list[str]:
     """
-    Return the first RSA or Ed25519 public key that ssh will offer with this 'ssh -G' config,
+    Return the public keys that ssh will offer with this 'ssh -G' config, of those it knows,
     in the order of OpenSSH's pubkey_prepare(). See docs/adr/0010-eic-key-selection.md
     """
     files: dict[str, str] = {}
@@ -75,7 +78,12 @@ def select_key(config: dict[str, list[str]], hint: str = "Give one with -i, or u
     keys = [key for key_fingerprint, key in agent.items() if key_fingerprint in files]
     keys += [] if identities_only else [key for key_fingerprint, key in agent.items() if key_fingerprint not in files]
     keys += [key for key_fingerprint, key in files.items() if key_fingerprint not in agent]
-    for key in keys:
+    return [key for key in keys if key]  # Not the encrypted files without a .pub
+
+
+def select_key(config: dict[str, list[str]], hint: str = KEY_HINT) -> str:
+    """Return the first RSA or Ed25519 public key that ssh will offer with this 'ssh -G' config."""
+    for key in offered_keys(config):
         if key.split(" ", 1)[0] in EIC_KEY_TYPES:
             logger.info("Sending SSH key %s", fingerprint(key))
             return key

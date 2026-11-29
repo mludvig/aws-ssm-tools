@@ -21,9 +21,11 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 
 import botocore.exceptions
 
+from . import hybrid_send_key
 from .common import (
     add_general_parameters,
     configure_logging,
@@ -35,7 +37,7 @@ from .common import (
     verify_awscli_version,
     verify_plugin_version,
 )
-from .ec2_instance_connect import EC2InstanceConnectHelper, generate_key, select_key
+from .ec2_instance_connect import KEY_HINT, EC2InstanceConnectHelper, generate_key, select_key
 from .picker import target_selector
 from .plugin import PLUGIN_ENV_VERSION, run_plugin
 from .resolver import InstanceResolver, instance_not_found
@@ -213,7 +215,7 @@ def parse_args(argv: list) -> tuple[argparse.Namespace, SshArgs]:
         "--no-send-key",
         dest="send_key",
         action="store_false",
-        help="Don't send the SSH key to the instance with EC2 Instance Connect",
+        help="Don't send the SSH key to the instance",
     )
     group_ec2ic.add_argument(
         "--use-endpoint",
@@ -221,6 +223,14 @@ def parse_args(argv: list) -> tuple[argparse.Namespace, SshArgs]:
         action="store_true",
         default=False,
         help="Connect using 'EC2 Instance Connect Endpoint'",
+    )
+
+    parser.add_argument_group("Hybrid instances (mi-...)").add_argument(
+        "--send-key-setup",
+        dest="send_key_setup",
+        action="store_true",
+        help="Set a Linux hybrid instance's sshd up once, as root with SSM Run Command, for the keys that "
+        "%(prog)s sends to it from then on, also with SSM Run Command. Needs ssm:SendCommand.",
     )
 
     group_config = parser.add_argument_group("ssh_config").add_mutually_exclusive_group()
@@ -265,6 +275,18 @@ Author: Michael Ludvig
         ssh_args.destination or ssh_args.options or args.user or args.list or args.gen_key or args.use_endpoint
     ):
         parser.error("--proxy and --print-ssh-config only go with --profile, --region, --reason and --no-send-key")
+    if args.send_key_setup and (
+        ssh_args.command
+        or ssh_args.options
+        or args.user
+        or args.list
+        or args.gen_key
+        or not args.send_key
+        or args.use_endpoint
+        or args.proxy
+        or args.print_ssh_config
+    ):
+        parser.error("--send-key-setup only goes with --profile, --region and the instance")
     if args.ssh_host and not args.proxy:
         parser.error("--ssh-host only goes with --proxy")
 
@@ -332,6 +354,26 @@ def ssh_config_stanza(profile: str, region: str, reason: str, send_key: bool) ->
     )
 
 
+def send_key(
+    args: argparse.Namespace,
+    resolver: InstanceResolver,
+    instance_id: str,
+    user: str,
+    config: Callable[[], dict[str, list[str]]],
+    hint: str = KEY_HINT,
+) -> None:
+    """
+    Send a key that ssh will offer with the 'ssh -G' config(): with EC2 Instance Connect
+    to EC2 instances, or with SSM Run Command to Linux hybrid instances.
+    """
+    if not args.send_key:
+        return
+    if instance_id.startswith("i-"):
+        EC2InstanceConnectHelper(args).send_ssh_key(instance_id, user, select_key(config(), hint))
+    else:
+        hybrid_send_key.send_key(resolver, instance_id, user, config)
+
+
 def proxy(args: argparse.Namespace) -> int:
     """
     Be ssh's ProxyCommand: send the key for USER to HOST, and connect stdin and stdout to its PORT.
@@ -350,12 +392,16 @@ def proxy(args: argparse.Namespace) -> int:
         instance_not_found(name)
     logger.debug("Resolved instance name '%s' to '%s'", name, instance_id)
 
-    # EC2 Instance Connect only knows EC2 instances. ssh -G for the host as typed knows the keys
-    # that ssh will offer, except a -i given to ssh itself or an ssh -F config.
-    if args.send_key and instance_id.startswith("i-"):
-        hint = "Give one with IdentityFile in the ssh_config, or add --no-send-key to the ProxyCommand."
-        public_key = select_key(ssh_config([], f"{user}@{args.ssh_host or host}"), hint)
-        EC2InstanceConnectHelper(args).send_ssh_key(instance_id, user, public_key)
+    # ssh -G for the host as typed knows the keys that ssh will offer, except a -i given to ssh itself or an ssh -F config
+    hint = "Give one with IdentityFile in the ssh_config, or add --no-send-key to the ProxyCommand."
+    send_key(
+        args,
+        instance_resolver,
+        instance_id,
+        user,
+        lambda: ssh_config([], f"{user}@{args.ssh_host or host}"),
+        hint,
+    )
 
     ssm_client = instance_resolver.ssm_client
     parameters = {
@@ -405,26 +451,30 @@ def main() -> int:
             headers, session_details = instance_resolver.print_list(quiet=True)
             instance_id = target_selector(headers, session_details)["InstanceId"]
 
+        if args.send_key_setup:
+            if not instance_id:
+                instance_not_found(args.host)
+            hybrid_send_key.setup(instance_resolver, instance_id)
+            return 0
+
         # The --gen-key key is deleted when ssh exits, so ssh runs as our child, see docs/adr/0010-eic-key-selection.md
         with tempfile.TemporaryDirectory(prefix="ec2-ssh-") if args.gen_key else contextlib.nullcontext() as key_dir:
             if instance_id:
                 logger.debug("Resolved instance name '%s' to '%s'", args.host, instance_id)
-                # EC2 Instance Connect only knows EC2 instances, not hybrid managed instances (mi-)
-                is_ec2 = instance_id.startswith("i-")
-                if args.use_endpoint and not is_ec2:
+                if args.use_endpoint and not instance_id.startswith("i-"):
                     logger.error("--use-endpoint only works with EC2 instances, not with %s", instance_id)
                     sys.exit(1)
                 # ssh only sees the instance ID, so ask it which user it would use for the name we were given.
                 # See docs/adr/0004-ec2-ssh-login-user.md
                 login_name = args.user or ssh_config(ssh_args.options, args.host or instance_id)["user"][0]
                 ssh_args.destination = f"{login_name}@{instance_id}"
-                if args.send_key and not is_ec2:
-                    logger.info("Not sending an SSH key to %s, it's not an EC2 instance", instance_id)
-                elif args.send_key:
+
+                def config() -> dict[str, list[str]]:
                     if key_dir:  # Offered first and alone
                         ssh_args.options[:0] = ["-i", generate_key(key_dir), "-o", "IdentitiesOnly=yes"]
-                    public_key = select_key(ssh_config(ssh_args.options, ssh_args.destination))
-                    EC2InstanceConnectHelper(args).send_ssh_key(instance_id, login_name, public_key)
+                    return ssh_config(ssh_args.options, ssh_args.destination)
+
+                send_key(args, instance_resolver, instance_id, login_name, config)
             else:
                 # E.g. an ssh_config alias, let ssh resolve it
                 logger.info("No instance found for '%s', passing it to ssh as is", args.host)

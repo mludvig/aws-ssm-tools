@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changes
+- `ec2-ssh` pushes the SSH key to Linux hybrid instances (`mi-...`) too, with SSM Run Command, after a one-off `ec2-ssh --send-key-setup mi-...`. The setup adds an sshd `AuthorizedKeysCommand`; `authorized_keys` is never changed. Without the setup or `ssm:SendCommand`, ssh logs in with the keys already there, as before. See [HOW-TO.md](HOW-TO.md#to-push-keys-to-a-hybrid-instance).
+
 ### Fixes
 - `ec2-session -c` on Windows instances keeps the double quotes in the command. Before, the SSM agent stripped them, so e.g. `Write-Output "a b"` printed `a` and `b` on separate lines.
 

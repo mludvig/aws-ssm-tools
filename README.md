@@ -70,8 +70,11 @@ and for ECS Docker Exec: `ecs-session`
   Endpoint* instead (needs AWS CLI 2.12.0 or newer). Names are looked up in
   SSM, so give instances without the SSM agent by their instance ID.
 
-  *Hybrid managed instances* (`mi-...`) work too, but EC2 Instance Connect
-  can't push a key to them, so your key must already be on the instance.
+  *Hybrid managed instances* (`mi-...`) work too. EC2 Instance Connect
+  can't push a key to them, so `ec2-ssh` does it with SSM Run Command, on
+  Linux ones that `ec2-ssh --send-key-setup mi-...` has set up once. Until
+  then your key must already be on the instance, see
+  [HOW-TO.md](HOW-TO.md#to-push-keys-to-a-hybrid-instance).
   `--use-endpoint` doesn't work with them. All the tools need the
   *advanced-instances tier* to open sessions to hybrid instances.
 

@@ -212,11 +212,25 @@ Useful when you have no RSA or Ed25519 key, or yours is encrypted and not in the
 
 ```
 ec2-ssh --no-send-key -i ~/.ssh/web1.pem ec2-user@web1
-ec2-ssh ec2-user@mi-0123456789abcdef0
 ```
 
 For instances that already have your key, or have no EC2 Instance Connect.
-Hybrid `mi-` instances never get a key pushed, so theirs must be in `authorized_keys`.
+
+### To push keys to a hybrid instance
+
+```
+ec2-ssh --send-key-setup mi-0123456789abcdef0     # Once per instance
+ec2-ssh ec2-user@mi-0123456789abcdef0
+```
+
+EC2 Instance Connect only serves EC2 instances, so `ec2-ssh` pushes the key to Linux `mi-` instances itself, with SSM Run Command (`ssm:SendCommand`).
+`--send-key-setup` installs an sshd `AuthorizedKeysCommand`, `/usr/local/libexec/ec2-ssh-keys`, in `/etc/ssh/sshd_config.d/ec2-ssh.conf`, and reloads sshd.
+It refuses if sshd already has one, e.g. EC2 Instance Connect's, or if sshd_config has no `Include /etc/ssh/sshd_config.d/*.conf`.
+After that, each connection writes the key to `/run/ec2-ssh/USER/` for 60 seconds. `authorized_keys` is never touched.
+That takes about 2 seconds and leaves an entry in the Run Command history; `--no-send-key` skips it.
+The key is the first one ssh will offer, of any type.
+Without the setup or the permission, ssh logs in with the keys already in `authorized_keys`.
+To undo it on the instance: `sudo rm /etc/ssh/sshd_config.d/ec2-ssh.conf /usr/local/libexec/ec2-ssh-keys`, then `sudo systemctl reload sshd` (`ssh` on Debian and Ubuntu).
 
 ### To connect through an EC2 Instance Connect Endpoint
 
