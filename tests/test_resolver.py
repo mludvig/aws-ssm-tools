@@ -76,6 +76,19 @@ def test_empty_ssm_name_exits_before_client_creation(cli_args: Any, monkeypatch:
     assert exc.value.code == 1
 
 
+def test_conflicting_regions_exit_before_client_creation(
+    cli_args: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("boto3.session.Session.client", lambda *args, **kwargs: pytest.fail("Created an AWS client"))
+    with pytest.raises(SystemExit) as exc:
+        InstanceResolver(cli_args(region="eu-west-1", INSTANCE="web.us-east-2.ssm"))
+    assert exc.value.code not in (0, None)
+    assert "eu-west-1" in caplog.text
+    assert "us-east-2" in caplog.text
+
+
 @pytest.mark.parametrize("target", ["web", "WEB", "ip-10-0-0-1", "10.0.0.1"])
 def test_resolve_instance_by_name_hostname_or_ip(instance_resolver: InstanceResolver, stub: Any, target: str) -> None:
     stub(instance_resolver.ssm_client).add_response(

@@ -3,6 +3,7 @@
 ## Status
 
 Accepted (2026-12-02). Partially supersedes [ADR 0024](0024-ec2-ssh-proxy-mode.md).
+[ADR 0030](0030-conflicting-instance-regions.md) supersedes the region suffix's precedence over `--region`.
 
 ## Context
 

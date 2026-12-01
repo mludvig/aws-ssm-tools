@@ -99,6 +99,15 @@ class InstanceResolver(AWSSessionBase):
             name, region = split_host(target)
             if not name:
                 instance_not_found(target)
+            # See docs/adr/0030-conflicting-instance-regions.md
+            if region and args.region is not None and region != args.region.lower():
+                logger.error(
+                    "Target '%s' selects region '%s', which conflicts with --region '%s'. Use the same region in both.",
+                    target,
+                    region,
+                    args.region,
+                )
+                sys.exit(1)
             args.INSTANCE = name
             args.region = region or args.region
         super().__init__(args)

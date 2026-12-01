@@ -88,7 +88,7 @@ def test_region_qualified_session(
     monkeypatch.setattr(module, "verify_plugin_version", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(module, "run_plugin", lambda *_args: 0)
     monkeypatch.setattr(signal, "signal", lambda *_args: None)
-    monkeypatch.setattr(sys, "argv", [PROGS[name], "--region", "eu-west-1", *options, "Web.Prod.US-EAST-2.SsM"])
+    monkeypatch.setattr(sys, "argv", [PROGS[name], *options, "Web.Prod.US-EAST-2.SsM"])
     assert module.main() == 0
     web_instance.assert_called_once_with("us-east-2", "StartSession", {"Target": "i-0123456789abcdef0", **parameters})
 

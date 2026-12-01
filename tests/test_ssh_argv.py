@@ -207,7 +207,7 @@ def test_ssh_command_region(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_direct_region_in_the_name(run: Any, web_instance: Mock) -> None:
     host = "Web.Prod.US-GOV-WEST-1.SsM"
-    command, sent = run("--region", "eu-west-1", host)
+    command, sent = run(host)
     assert command[len(SSH) + 1].startswith("ProxyCommand=aws --region us-gov-west-1 ssm start-session ")
     assert command[-1] == f"sshuser-for-{host}@{WEB}"
     assert sent == [(WEB, f"sshuser-for-{host}", "KEY")]
@@ -511,7 +511,7 @@ def test_proxy_ssh_host_alias_key(run_proxy: Any, monkeypatch: pytest.MonkeyPatc
 
 
 def test_proxy_region_in_the_name(run_proxy: Any) -> None:
-    region, _, parameters, _ = run_proxy("--region", "eu-west-1", "--proxy", "u@web.ap-southeast-6.ssm:22")
+    region, _, parameters, _ = run_proxy("--region", "AP-SOUTHEAST-6", "--proxy", "u@web.ap-southeast-6.ssm:22")
     assert (region, parameters["Target"]) == ("ap-southeast-6", WEB)
 
 

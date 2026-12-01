@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Breaking changes
+- A `NAME.REGION.ssm` target and an explicit `--region` must agree, including in an `ec2-ssh` ProxyCommand. To select the region per host, remove `--region` from the stanza. See [the ssh_config recipe](HOW-TO.md#to-reach-an-instance-in-another-region).
+
 ### Changes
 - `ec2-session`, direct `ec2-ssh`, `ssm-port-forward` and `ssm-tunnel` now accept `NAME[.REGION].ssm` instance targets, as `ec2-ssh --proxy` already did. See [the target examples](HOW-TO.md#to-name-the-target-instance).
 - `ec2-ssh` pushes the SSH key to Linux hybrid instances (`mi-...`) too, with SSM Run Command, after a one-off `ec2-ssh --send-key-setup mi-...`. The setup adds an sshd `AuthorizedKeysCommand`; `authorized_keys` is never changed. Without the setup or `ssm:SendCommand`, ssh logs in with the keys already there, as before. See [HOW-TO.md](HOW-TO.md#to-push-keys-to-a-hybrid-instance).

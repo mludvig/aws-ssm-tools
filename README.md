@@ -266,7 +266,7 @@ and for ECS Docker Exec: `ecs-session`
     VS Code Remote-SSH, Ansible etc. reach the instances by ID or name:
 
     ```
-    ~ $ ec2-ssh --profile aws-sandpit --region us-west-2 --print-ssh-config >> ~/.ssh/config
+    ~ $ ec2-ssh --profile aws-sandpit --print-ssh-config >> ~/.ssh/config
     ~ $ scp some-file.tar.gz ec2-user@test1.ssm:
     ~ $ ssh ec2-user@test1.eu-west-1.ssm         # In another region
     ~ $ rsync -a ./site/ ec2-user@i-07c189021bc56e042:site/

@@ -2,6 +2,7 @@
 
 ## Status
 Accepted (2026-11-26). [ADR 0029](0029-shared-instance-targets.md) supersedes the proxy-only scope of `.ssm` names.
+[ADR 0030](0030-conflicting-instance-regions.md) supersedes the region suffix's precedence over `--region`.
 
 ## Context
 Only `ec2-ssh` itself knew instance names and EC2 Instance Connect keys. Tools that run plain `ssh` (scp, VS Code Remote-SSH, Ansible, git) each needed their own setup, and AWS's documented `aws ssm start-session` stanza handles instance IDs only, with no key, `--reason` or session cleanup.

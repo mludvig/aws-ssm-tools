@@ -265,7 +265,7 @@ def test_region_qualified_tunnel(monkeypatch: pytest.MonkeyPatch, web_instance: 
     tunnel = Mock()
     monkeypatch.setattr(ssm_tunnel_cli, "SsmTunnel", tunnel)
     monkeypatch.setattr(ssm_tunnel_cli, "verify_plugin_version", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(sys, "argv", ["ssm-tunnel", "--region", "eu-west-1", "Web.Prod.US-EAST-2.SsM"])
+    monkeypatch.setattr(sys, "argv", ["ssm-tunnel", "--region", "us-east-2", "Web.Prod.US-EAST-2.SsM"])
     assert ssm_tunnel_cli.main() == 0
     client, target, _, _ = tunnel.call_args.args
     assert (client.meta.region_name, target) == ("us-east-2", "i-0123456789abcdef0")

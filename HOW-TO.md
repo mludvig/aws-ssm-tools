@@ -48,8 +48,10 @@ A *Name* tag match wins over host names and IPs, which the instances report them
 A name that matches several instances opens the menu with just those: use the instance ID to skip it.
 
 `ec2-session`, `ec2-ssh` (direct or `--proxy`), `ssm-port-forward` and `ssm-tunnel` all accept
-`NAME.ssm` and `NAME.REGION.ssm` as the instance target. `web1.ssm` uses the selected region.
-`web1.us-east-1.ssm` uses `us-east-1` even if `--region` or your AWS defaults select another region.
+`NAME.ssm` and `NAME.REGION.ssm` as the instance target. `web1.ssm` uses `--region` if supplied,
+otherwise the region from `AWS_DEFAULT_REGION` or the selected AWS profile.
+`web1.us-east-1.ssm` selects `us-east-1` even when the environment or profile defaults to another region.
+Adding `--region us-east-1` is fine. A different `--region` gives an error before instance lookup.
 Dots in the name are preserved, so `api.prod.ssm` looks up `api.prod`.
 
 If an explicit `.ssm` name has no match, the command reports an error. Direct `ec2-ssh` still
@@ -294,7 +296,9 @@ Those four are the only options that go with `--print-ssh-config`. One stanza, s
 ssh ec2-user@web1.us-east-1.ssm
 ```
 
-The `--region` in the stanza follows the [same precedence as the command line](#to-name-the-target-instance).
+If the stanza was generated with `--region eu-west-1`, the command above fails because the
+`ProxyCommand` passes that flag on every connection. Remove `--region eu-west-1` from the
+installed `ProxyCommand` to select the region by host name, or change its value to `us-east-1`.
 
 ### To choose the key it pushes
 
