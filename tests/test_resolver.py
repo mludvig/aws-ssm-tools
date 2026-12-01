@@ -58,6 +58,24 @@ def test_resolve_instance_id_without_api_calls(instance_resolver: InstanceResolv
     assert instance_resolver.resolve_instance(target) == (target, {})
 
 
+def test_region_qualified_id_without_default_region(cli_args: Any, stub: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AWS_DEFAULT_REGION")
+    args = cli_args(INSTANCE="MI-0123456789ABCDEF0.US-GOV-WEST-1.SsM")
+    resolver = InstanceResolver(args)
+    assert args.region == "us-gov-west-1"
+    for client in (resolver.ssm_client, resolver.ec2_client):
+        assert client.meta.region_name == "us-gov-west-1"
+        stub(client)  # Looking up an ID must not call either API.
+    assert resolver.resolve_instance(args.INSTANCE) == ("mi-0123456789abcdef0", {})
+
+
+def test_empty_ssm_name_exits_before_client_creation(cli_args: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("boto3.session.Session.client", lambda *_args: pytest.fail("Created an AWS client"))
+    with pytest.raises(SystemExit) as exc:
+        InstanceResolver(cli_args(INSTANCE=".SsM"))
+    assert exc.value.code == 1
+
+
 @pytest.mark.parametrize("target", ["web", "WEB", "ip-10-0-0-1", "10.0.0.1"])
 def test_resolve_instance_by_name_hostname_or_ip(instance_resolver: InstanceResolver, stub: Any, target: str) -> None:
     stub(instance_resolver.ssm_client).add_response(

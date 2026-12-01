@@ -7,6 +7,7 @@ import subprocess
 import sys
 import types
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -90,25 +91,12 @@ def test_option_value() -> None:
     assert ssh_args.option("-p") == ""
 
 
-INSTANCES = {"web": "i-0123456789abcdef0"}
 SSH = ["(child)", "ssh"] if os.name == "nt" else ["ssh"]  # See test_windows_waits_for_ssh
 PROXY = [
     "-o",
-    "ProxyCommand=aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p",
+    "ProxyCommand=aws --region ap-southeast-2 ssm start-session --target %h "
+    "--document-name AWS-StartSSHSession --parameters portNumber=%p",
 ]
-
-
-class FakeResolver:
-    session = types.SimpleNamespace(region_name=None)  # No region in the profile or environment
-
-    def __init__(self, _args: Any) -> None:
-        pass
-
-    def resolve_instance(self, name: str) -> tuple[str, dict[str, Any]]:
-        return INSTANCES.get(name, name if name.startswith(("i-", "mi-")) else ""), {}
-
-    def print_list(self, quiet: bool = False) -> tuple[str, list[dict[str, str]]]:
-        return "headers", [{"InstanceId": "i-0fedcba9876543210"}]
 
 
 @pytest.fixture(autouse=True)
@@ -124,8 +112,16 @@ def hybrid(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     return calls
 
 
+def sent_keys(calls: Mock) -> list[tuple[str, str, str]]:
+    return [
+        (params["InstanceId"], params["InstanceOSUser"], params["SSHPublicKey"])
+        for (region, operation, params), _ in calls.call_args_list
+        if operation == "SendSSHPublicKey"
+    ]
+
+
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch) -> Any:
+def run(monkeypatch: pytest.MonkeyPatch, web_instance: Mock) -> Any:
     """
     Run ec2-ssh with 'argv', return the ssh argv and the (instance, login, key) the key was sent for.
     Without 'real_ssh' ssh says the user is "sshuser-for-DESTINATION", without 'real_keys' the key is "KEY".
@@ -136,18 +132,9 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Any:
         real_ssh: bool = False,
         real_keys: bool = False,
     ) -> tuple[list[str], list[tuple[str, str, str]]]:
-        sent: list[tuple[str, str, str]] = []
+        web_instance.reset_mock()
         execs: list[list[str]] = []
 
-        class FakeEIC:
-            def __init__(self, _args: Any) -> None:
-                pass
-
-            def send_ssh_key(self, *key_args: str) -> None:
-                sent.append(key_args)  # type: ignore[arg-type]
-
-        monkeypatch.setattr(ssm_ssh_cli, "InstanceResolver", FakeResolver)
-        monkeypatch.setattr(ssm_ssh_cli, "EC2InstanceConnectHelper", FakeEIC)
         monkeypatch.setattr(ssm_ssh_cli, "verify_plugin_version", lambda *_args, **_kwargs: True)
         monkeypatch.setattr(ssm_ssh_cli, "target_selector", lambda _headers, targets: targets[0])
         monkeypatch.setattr(ssm_ssh_cli.os, "execvp", lambda _file, command: execs.append(command))
@@ -162,7 +149,7 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Any:
             monkeypatch.setattr(ssm_ssh_cli, "select_key", lambda _config, _hint: "KEY")
         monkeypatch.setattr("sys.argv", ["ec2-ssh", *argv])
         ssm_ssh_cli.main()
-        return (execs[0] if execs else []), sent
+        return (execs[0] if execs else []), sent_keys(web_instance)
 
     return _run
 
@@ -200,12 +187,8 @@ HYBRID = "mi-0123456789abcdef0"
         # Not an instance: e.g. an ssh_config alias, passed to ssh untouched and no key sent
         (["-l", "u", "myalias", "uptime"], ["-l", "u", "--", "myalias", "uptime"], []),
         # No destination: the picker
-        (["-u", "u"], ["--", "u@i-0fedcba9876543210"], [("i-0fedcba9876543210", "u", "KEY")]),
-        (
-            [],
-            ["--", "sshuser-for-i-0fedcba9876543210@i-0fedcba9876543210"],
-            [("i-0fedcba9876543210", "sshuser-for-i-0fedcba9876543210", "KEY")],
-        ),
+        (["-u", "u"], ["--", f"u@{WEB}"], [(WEB, "u", "KEY")]),
+        ([], ["--", f"sshuser-for-{WEB}@{WEB}"], [(WEB, f"sshuser-for-{WEB}", "KEY")]),
     ],
 )
 def test_ssh_command(run: Any, argv: list[str], ssh_argv: list[str], sent: list[tuple[str, str, str]]) -> None:
@@ -216,10 +199,26 @@ def test_ssh_command(run: Any, argv: list[str], ssh_argv: list[str], sent: list[
 
 def test_ssh_command_region(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     # The AWS CLI would prefer AWS_REGION, so it gets the region boto3 found the instance in
-    monkeypatch.setattr(FakeResolver, "session", types.SimpleNamespace(region_name="eu-west-1"))
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     command, _ = run("u@web")
     assert command[len(SSH) + 1].startswith("ProxyCommand=aws --region eu-west-1 ssm start-session ")
+
+
+def test_direct_region_in_the_name(run: Any, web_instance: Mock) -> None:
+    host = "Web.Prod.US-GOV-WEST-1.SsM"
+    command, sent = run("--region", "eu-west-1", host)
+    assert command[len(SSH) + 1].startswith("ProxyCommand=aws --region us-gov-west-1 ssm start-session ")
+    assert command[-1] == f"sshuser-for-{host}@{WEB}"
+    assert sent == [(WEB, f"sshuser-for-{host}", "KEY")]
+    assert web_instance.call_args.args[0] == "us-gov-west-1"  # EIC sends the key in the same region.
+
+
+def test_direct_ssm_name_not_found(run: Any, caplog: pytest.LogCaptureFixture) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run("u@nosuch.ssm")
+    assert exc.value.code == 1
+    assert "No online SSM instance matches 'nosuch'" in caplog.text
 
 
 def test_use_endpoint_rejects_hybrid(
@@ -334,7 +333,7 @@ def test_sends_the_key_for_the_instance_id(run: Any, tmp_path: Any, no_user_keys
 
 
 def test_windows_waits_for_ssh(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "name", "nt")  # Where os.execvp() returns at once and loses the exit code
+    monkeypatch.setattr(ssm_ssh_cli, "os", types.SimpleNamespace(name="nt", execvp=os.execvp))
     command, _ = run("u@web")
     assert command[:2] == ["(child)", "ssh"]
 
@@ -449,7 +448,7 @@ def test_split_host(host: str, name: str, region: str) -> None:
 
 
 @pytest.fixture
-def run_proxy(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Any:
+def run_proxy(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, web_instance: Mock) -> Any:
     """
     Run ec2-ssh with 'argv' and return the region the resolver got, the keys sent,
     the StartSession parameters, and what went to stdout.
@@ -460,34 +459,17 @@ def run_proxy(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) ->
         ssh_config: Any = None,
         select_key: Any = None,
     ) -> tuple[str, list[tuple[str, ...]], dict[str, Any], str]:
-        regions, sent, started = [], [], []
-
-        class SsmClient:
-            def start_session(self, **parameters: Any) -> dict[str, str]:
-                started.append(parameters)
-                return {"SessionId": "s-1"}
-
-        class Resolver(FakeResolver):
-            def __init__(self, args: Any) -> None:
-                regions.append(args.region)
-                self.ssm_client = SsmClient()
-
-        class FakeEIC:
-            def __init__(self, _args: Any) -> None:
-                pass
-
-            def send_ssh_key(self, *key_args: str) -> None:
-                sent.append(key_args)
-
-        monkeypatch.setattr(ssm_ssh_cli, "InstanceResolver", Resolver)
-        monkeypatch.setattr(ssm_ssh_cli, "EC2InstanceConnectHelper", FakeEIC)
+        web_instance.reset_mock()
         monkeypatch.setattr(ssm_ssh_cli, "verify_plugin_version", lambda *_args, **_kwargs: True)
         monkeypatch.setattr(ssm_ssh_cli, "ssh_config", ssh_config or (lambda options, dest: {"for": [*options, dest]}))
         monkeypatch.setattr(ssm_ssh_cli, "select_key", select_key or (lambda config, _hint: f"KEY for {config['for']}"))
         monkeypatch.setattr(ssm_ssh_cli, "run_plugin", lambda _client, response, _parameters, _profile: 0)
         monkeypatch.setattr("sys.argv", ["ec2-ssh", *argv])
         assert ssm_ssh_cli.main() == 0
-        return regions[0], sent, started[0], capsys.readouterr().out
+        region, operation, parameters = web_instance.call_args.args
+        assert operation == "StartSession"
+        assert all(call.args[0] == region for call in web_instance.call_args_list)
+        return region, sent_keys(web_instance), parameters, capsys.readouterr().out
 
     return _run
 

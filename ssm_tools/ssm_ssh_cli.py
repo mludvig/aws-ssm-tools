@@ -16,7 +16,6 @@ import dataclasses
 import io
 import logging
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -41,6 +40,7 @@ from .ec2_instance_connect import KEY_HINT, EC2InstanceConnectHelper, generate_k
 from .picker import target_selector
 from .plugin import PLUGIN_ENV_VERSION, run_plugin
 from .resolver import InstanceResolver, instance_not_found
+from .resolver import split_host as split_host
 from .terminal import run_session
 
 logger = logging.getLogger("ssm-tools.ec2-ssh")
@@ -49,8 +49,6 @@ MIN_PLUGIN_VERSION = "1.1.23"  # AWS-StartSSHSession support
 MIN_AWSCLI_VERSION_ENDPOINT = "2.12.0"  # aws ec2-instance-connect open-tunnel
 # ssh exits about 60 s (4 intervals) after the tunnel dies, see docs/adr/0023-ec2-ssh-server-alive-interval.md
 SERVER_ALIVE_INTERVAL = 15
-# The REGION in NAME.REGION.ssm, e.g. ap-southeast-6, us-gov-west-1 or eusc-de-east-1
-REGION_RE = re.compile(r"([a-z]{2}|eusc)(-[a-z]+)+-\d+")
 
 # ssh(1) option letters without and with a value, as in OpenSSH's getopt() string
 SSH_FLAGS = "46AaCfGgKkMNnqsTtVvXxYy"
@@ -158,17 +156,6 @@ def proxy_target(value: str) -> tuple[str, str, int]:
     return user, host, port_number(1)(port)
 
 
-def split_host(host: str) -> tuple[str, str]:
-    """Split NAME[.REGION].ssm into NAME and REGION, or ''. Other host names come back as they are."""
-    name, dot, suffix = host.rpartition(".")
-    if not dot or suffix.lower() != "ssm":
-        return host, ""
-    rest, _, region = name.rpartition(".")
-    if rest and REGION_RE.fullmatch(region.lower()):
-        return rest, region.lower()
-    return name, ""
-
-
 def parse_args(argv: list) -> tuple[argparse.Namespace, SshArgs]:
     """
     Parse command line arguments.
@@ -267,6 +254,7 @@ Author: Michael Ludvig
         own_argv, ssh_args = split_ssh_argv(argv, own_options)
         args = parser.parse_args(own_argv)
         login, _, args.host = ssh_args.destination.rpartition("@")  # OpenSSH splits on the last '@'
+        args.INSTANCE = args.proxy[1] if args.proxy else args.host
         args.user = unique_login(*args.user, ssh_args.option("-l"), login)
     except ValueError as e:
         parser.error(str(e))
@@ -380,17 +368,15 @@ def proxy(args: argparse.Namespace) -> int:
     Nothing but the connection may go to stdout. See docs/adr/0024-ec2-ssh-proxy-mode.md
     """
     user, host, port = args.proxy
-    name, region = split_host(host)
-    args.region = region or args.region  # NAME.REGION.ssm beats --region
 
     if not verify_plugin_version(logger, required=PLUGIN_ENV_VERSION):
         return 1
 
     instance_resolver = InstanceResolver(args)
-    instance_id, _ = instance_resolver.resolve_instance(name)
+    instance_id, _ = instance_resolver.resolve_instance(args.INSTANCE)
     if not instance_id:
-        instance_not_found(name)
-    logger.debug("Resolved instance name '%s' to '%s'", name, instance_id)
+        instance_not_found(args.INSTANCE)
+    logger.debug("Resolved instance name '%s' to '%s'", host, instance_id)
 
     # ssh -G for the host as typed knows the keys that ssh will offer, except a -i given to ssh itself or an ssh -F config
     hint = "Give one with IdentityFile in the ssh_config, or add --no-send-key to the ProxyCommand."
@@ -446,7 +432,9 @@ def main() -> int:
             sys.exit(1)
 
         if args.host:
-            instance_id, _ = instance_resolver.resolve_instance(args.host)
+            instance_id, _ = instance_resolver.resolve_instance(args.INSTANCE)
+            if not instance_id and args.host != args.INSTANCE:
+                instance_not_found(args.INSTANCE)
         else:
             headers, session_details = instance_resolver.print_list(quiet=True)
             instance_id = target_selector(headers, session_details)["InstanceId"]

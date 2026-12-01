@@ -28,6 +28,9 @@ def instance_not_found(instance: str) -> NoReturn:
 # EC2 instance ID (old short or long form) or hybrid managed instance ID
 INSTANCE_ID_RE = re.compile(r"i-[0-9a-f]{8}|m?i-[0-9a-f]{17}", re.IGNORECASE)
 
+# The REGION in NAME.REGION.ssm, e.g. ap-southeast-6, us-gov-west-1 or eusc-de-east-1
+REGION_RE = re.compile(r"([a-z]{2}|eusc)(-[a-z]+)+-\d+")
+
 # Wider cells are cut, so that a very long name doesn't push the other columns off the screen.
 # See docs/adr/0020-list-column-width.md
 MAX_COLUMN_WIDTH = 50
@@ -76,10 +79,28 @@ def choose_target(matches: str, rows: list[dict[str, Any]], hint: str, hidden: t
     sys.exit(1)
 
 
+def split_host(host: str) -> tuple[str, str]:
+    """Split NAME[.REGION].ssm into NAME and REGION, or ''. Other host names come back as they are."""
+    name, dot, suffix = host.rpartition(".")
+    if not dot or suffix.lower() != "ssm":
+        return host, ""
+    rest, _, region = name.rpartition(".")
+    if rest and REGION_RE.fullmatch(region.lower()):
+        return rest, region.lower()
+    return name, ""
+
+
 class InstanceResolver(AWSSessionBase):
     HIDDEN = ("AvailabilityZone",)  # Not shown in tables
 
     def __init__(self, args: argparse.Namespace) -> None:
+        # Set the lookup name and connection region before creating clients. See docs/adr/0029-shared-instance-targets.md
+        if target := getattr(args, "INSTANCE", None):
+            name, region = split_host(target)
+            if not name:
+                instance_not_found(target)
+            args.INSTANCE = name
+            args.region = region or args.region
         super().__init__(args)
 
         # Create boto3 clients from session

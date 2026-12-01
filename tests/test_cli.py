@@ -3,11 +3,13 @@ import pkgutil
 import signal
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
 import ssm_tools
 from ssm_tools import ecs_session_cli
+from ssm_tools.resolver import InstanceResolver
 
 ALL_MODULES = sorted(m.name for m in pkgutil.iter_modules(ssm_tools.__path__))
 CLI_MODULES = ["ecs_session_cli", "ssm_port_forward_cli", "ssm_session_cli", "ssm_ssh_cli", "ssm_tunnel_cli"]
@@ -49,15 +51,8 @@ def test_instance_not_found(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    class Resolver:
-        def __init__(self, _args: object) -> None:
-            pass
-
-        def resolve_instance(self, _instance: str) -> tuple[str, dict]:
-            return "", {}
-
     module = importlib.import_module(f"ssm_tools.{name}")
-    monkeypatch.setattr(module, "InstanceResolver", Resolver)
+    monkeypatch.setattr(InstanceResolver, "get_list", lambda _: {})
     monkeypatch.setattr(module, "verify_plugin_version", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(sys, "platform", "linux")  # ssm-tunnel
     monkeypatch.setattr(signal, "signal", lambda *_args: None)  # ec2-session ignores Ctrl-Z, not in pytest
@@ -66,6 +61,36 @@ def test_instance_not_found(
         module.main()
     assert exc.value.code == 1
     assert "No online SSM instance matches 'nosuch'. It may be stopped" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("name", "options", "parameters"),
+    [
+        ("ssm_session_cli", [], {}),
+        (
+            "ssm_port_forward_cli",
+            ["--remote", "db.internal.ssm:5432"],
+            {
+                "DocumentName": "AWS-StartPortForwardingSessionToRemoteHost",
+                "Parameters": {"host": ["db.internal.ssm"], "portNumber": ["5432"], "localPortNumber": ["0"]},
+            },
+        ),
+    ],
+)
+def test_region_qualified_session(
+    name: str,
+    options: list[str],
+    parameters: dict,
+    web_instance: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = importlib.import_module(f"ssm_tools.{name}")
+    monkeypatch.setattr(module, "verify_plugin_version", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(module, "run_plugin", lambda *_args: 0)
+    monkeypatch.setattr(signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(sys, "argv", [PROGS[name], "--region", "eu-west-1", *options, "Web.Prod.US-EAST-2.SsM"])
+    assert module.main() == 0
+    web_instance.assert_called_once_with("us-east-2", "StartSession", {"Target": "i-0123456789abcdef0", **parameters})
 
 
 @pytest.mark.parametrize("name", CLI_MODULES)

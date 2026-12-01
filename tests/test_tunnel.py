@@ -261,6 +261,17 @@ def test_random_ips_in_the_smallest_network() -> None:
     assert random_ips(network) == ("100.64.0.10", "100.64.0.11")
 
 
+def test_region_qualified_tunnel(monkeypatch: pytest.MonkeyPatch, web_instance: Mock) -> None:
+    tunnel = Mock()
+    monkeypatch.setattr(ssm_tunnel_cli, "SsmTunnel", tunnel)
+    monkeypatch.setattr(ssm_tunnel_cli, "verify_plugin_version", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(sys, "argv", ["ssm-tunnel", "--region", "eu-west-1", "Web.Prod.US-EAST-2.SsM"])
+    assert ssm_tunnel_cli.main() == 0
+    client, target, _, _ = tunnel.call_args.args
+    assert (client.meta.region_name, target) == ("us-east-2", "i-0123456789abcdef0")
+    tunnel.return_value.start.assert_called_once()
+
+
 def test_updown_gets_its_arguments_unquoted(tunnel: SsmTunnel, tmp_path: Any) -> None:
     script = tmp_path / "up down"
     script.write_text(f'#!/bin/sh\nprintf "%s|" "$@" > "{tmp_path}/args"\n')

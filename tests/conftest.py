@@ -3,9 +3,13 @@ import os
 import signal
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+from botocore.client import BaseClient
 from botocore.stub import Stubber
+
+from ssm_tools.resolver import InstanceResolver
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +45,21 @@ def cli_args() -> Callable[..., argparse.Namespace]:
         return argparse.Namespace(**{"profile": None, "region": None, "cluster": None, **kwargs})
 
     return _make
+
+
+@pytest.fixture
+def web_instance(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Expose one instance to the real resolver and record AWS calls with the client's region."""
+    web = {"InstanceId": "i-0123456789abcdef0", "InstanceName": "web", "HostName": "web.prod", "Addresses": []}
+    monkeypatch.setattr(InstanceResolver, "get_list", lambda _: {web["InstanceId"]: web})
+    calls = Mock()
+
+    def api_call(client: BaseClient, operation: str, parameters: dict[str, Any]) -> Any:
+        calls(client.meta.region_name, operation, parameters)
+        return {"StartSession": {"SessionId": "s-1"}, "SendSSHPublicKey": {"Success": True}}[operation]
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", api_call)
+    return calls
 
 
 @pytest.fixture
