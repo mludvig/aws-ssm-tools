@@ -12,7 +12,10 @@ import pytest
 
 from ssm_tools import hybrid_send_key
 
-pytestmark = pytest.mark.skipif(not shutil.which("awk"), reason="runs the Linux instance's shell scripts")
+requires_posix_shell = pytest.mark.skipif(
+    os.name != "posix" or not shutil.which("awk"),
+    reason="runs the Linux instance's shell scripts locally",
+)
 
 # Shell metacharacters and quotes in the comment must arrive as they are
 KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOaH0XUpmyOWrQI3sUdKk5d7V0UQwzkwF2mPZkGr5sNz it\'s $(id) "me"'
@@ -107,6 +110,7 @@ def send_key(ssm: FakeSSM, user: str = USER, keys: tuple[str, ...] = (KEY,), pla
     hybrid_send_key.send_key(FakeResolver(ssm, platform), "mi-1", user, lambda: {"keys": list(keys)})
 
 
+@requires_posix_shell
 def test_setup_then_send(ssm: FakeSSM, caplog: pytest.LogCaptureFixture) -> None:
     setup(ssm)
     command = ssm.root / "usr/local/libexec/ec2-ssh-keys"
@@ -127,6 +131,7 @@ def test_setup_then_send(ssm: FakeSSM, caplog: pytest.LogCaptureFixture) -> None
     assert ssm.keys() == f"{KEY}\n"
 
 
+@requires_posix_shell
 def test_selinux(ssm: FakeSSM) -> None:
     setup(ssm)
     (ssm.root / "sys/fs/selinux").mkdir(parents=True)
@@ -137,6 +142,7 @@ def test_selinux(ssm: FakeSSM) -> None:
     assert (ssm.root / "chcon").read_text() == f"-t ssh_home_t {run} {run}/{USER}\n"
 
 
+@requires_posix_shell
 def test_expired_keys(ssm: FakeSSM, monkeypatch: pytest.MonkeyPatch) -> None:
     setup(ssm)
     monkeypatch.setattr(hybrid_send_key, "KEY_SECONDS", 0)
@@ -146,6 +152,7 @@ def test_expired_keys(ssm: FakeSSM, monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(os.listdir(ssm.root / "run/ec2-ssh" / USER)) == 1  # The other one deleted
 
 
+@requires_posix_shell
 @pytest.mark.parametrize(
     ("variable", "value", "error"),
     [
@@ -179,6 +186,7 @@ def test_setup_not_linux_hybrid(
     assert f"Can't set {instance_id} up for SSH keys, " in caplog.text
 
 
+@requires_posix_shell
 def test_not_set_up(ssm: FakeSSM, caplog: pytest.LogCaptureFixture) -> None:
     send_key(ssm)  # ssh carries on with the keys that are already there
     assert "isn't set up for it. Run 'ec2-ssh --send-key-setup mi-1' once." in caplog.text
@@ -192,11 +200,16 @@ def test_not_set_up(ssm: FakeSSM, caplog: pytest.LogCaptureFixture) -> None:
         ({"keys": ()}, "Not sending an SSH key to mi-1, ssh would use none with a known public key"),
     ],
 )
-def test_not_sent(ssm: FakeSSM, caplog: pytest.LogCaptureFixture, kwargs: dict[str, Any], message: str) -> None:
-    setup(ssm)
+def test_not_sent(
+    ssm: FakeSSM,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kwargs: dict[str, Any],
+    message: str,
+) -> None:
+    monkeypatch.setattr(ssm, "send_command", lambda **_: pytest.fail("unexpected SSM SendCommand"))
     send_key(ssm, **kwargs)
     assert message in caplog.text
-    assert not (ssm.root / "run/ec2-ssh").exists()
 
 
 def test_denied(ssm: FakeSSM, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -210,6 +223,7 @@ def test_denied(ssm: FakeSSM, monkeypatch: pytest.MonkeyPatch, caplog: pytest.Lo
     assert "Not sending the SSH key to mi-1: not authorized to perform: ssm:SendCommand" in caplog.text
 
 
+@requires_posix_shell
 @pytest.mark.parametrize("user", ["no-such-user-ec2ssh", "../../etc"])
 def test_no_such_user(ssm: FakeSSM, caplog: pytest.LogCaptureFixture, user: str) -> None:
     setup(ssm)
